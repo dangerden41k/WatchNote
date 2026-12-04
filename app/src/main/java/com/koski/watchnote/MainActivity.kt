@@ -377,7 +377,9 @@ class MainActivity : Activity() {
             updater.openInstallPermission()
             return
         }
-        updater.install(file)
+        // The install itself reports back through InstallReceiver; only a failure to start it lands here.
+        val failure = runCatching { updater.install(file) }.exceptionOrNull()
+        if (failure != null) toast("Не удалось запустить установку (${failure.javaClass.simpleName})")
     }
 
     private fun EditText.number(fallback: Float): Float = text.toString().trim().toFloatOrNull() ?: fallback
