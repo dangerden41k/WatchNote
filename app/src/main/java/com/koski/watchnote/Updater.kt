@@ -58,12 +58,19 @@ class Updater(private val context: Context) {
             context, sessionId, result,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
         ).intentSender
-        installer.openSession(sessionId).use { session ->
+        val session = installer.openSession(sessionId)
+        try {
             session.openWrite("base.apk", 0, file.length()).use { output ->
                 file.inputStream().use { input -> input.copyTo(output) }
                 session.fsync(output)
             }
             session.commit(sender)
+        } catch (failure: Exception) {
+            // A half-written session would stay reserved until the next reboot.
+            runCatching { session.abandon() }
+            throw failure
+        } finally {
+            session.close()
         }
     }
 
@@ -111,6 +118,9 @@ class Updater(private val context: Context) {
             if (connection.responseCode != 200) throw IllegalStateException("HTTP ${connection.responseCode}")
             val target = apkFile
             target.outputStream().use { output -> connection.inputStream.use { it.copyTo(output) } }
+            // A dropped connection leaves a short file, which would otherwise only fail inside the installer.
+            val expected = connection.contentLengthLong
+            if (expected >= 0 && target.length() != expected) throw IllegalStateException("loaded ${target.length()} of $expected bytes")
             return target
         } finally {
             connection.disconnect()

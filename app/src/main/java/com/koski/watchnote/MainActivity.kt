@@ -65,6 +65,15 @@ class MainActivity : Activity() {
         handleShare(intent)
     }
 
+    override fun onResume() {
+        super.onResume()
+        // The outcome of an install attempt arrives while the system dialog covers the app.
+        val results = getSharedPreferences(InstallReceiver.RESULT_PREFERENCES, MODE_PRIVATE)
+        val result = results.getString(InstallReceiver.RESULT_KEY, null) ?: return
+        results.edit().remove(InstallReceiver.RESULT_KEY).apply()
+        statusView.text = result
+    }
+
     override fun onDestroy() {
         scope.cancel()
         super.onDestroy()
@@ -100,7 +109,9 @@ class MainActivity : Activity() {
 
         statusView = TextView(this)
         statusView.setTextColor(getColor(R.color.text_secondary))
-        statusView.maxLines = 2
+        // A failed install reports its system message here, which needs more room than a status line.
+        statusView.maxLines = 4
+        statusView.ellipsize = TextUtils.TruncateAt.END
 
         sendButton = primaryButton("Отправить на часы")
         stopButton = secondaryButton("Стоп")
