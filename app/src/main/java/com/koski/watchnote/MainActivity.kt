@@ -4,13 +4,16 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
+import android.view.View
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -19,6 +22,7 @@ import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.io.File
 import java.net.Inet4Address
 import java.net.NetworkInterface
 
@@ -32,13 +36,17 @@ class MainActivity : Activity() {
     private lateinit var stopButton: Button
     private lateinit var serverButton: Button
     private lateinit var serverView: TextView
+    private lateinit var updateButton: Button
 
     private val scope = MainScope()
     private val pending = ArrayDeque<String>()
     private var sendJob: Job? = null
     private var server: PcServer? = null
     private var nextNotificationId = 100_000
+    private var newRelease: Updater.Release? = null
+    private var downloadedApk: File? = null
     private val sender by lazy { Sender(this) }
+    private val updater by lazy { Updater(this) }
     private val prefs by lazy { getSharedPreferences("settings", MODE_PRIVATE) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -48,6 +56,7 @@ class MainActivity : Activity() {
         askForNotificationPermission()
         buildUi()
         handleShare(intent)
+        checkForUpdate(silent = true)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -72,64 +81,161 @@ class MainActivity : Activity() {
     }
 
     private fun buildUi() {
-        fun row() = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        fun weighted(width: Float) = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, width)
-            .apply { marginEnd = dp(8) }
+        val root = LinearLayout(this)
+        root.orientation = LinearLayout.VERTICAL
+        root.setPadding(dp(16), dp(16), dp(16), dp(16))
 
-        fun numberField(value: String) = EditText(this).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-            setText(value)
-            layoutParams = weighted(1f)
-        }
+        root.addView(titleRow())
+        root.addView(settingsCard(), below())
 
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(16), dp(16), dp(32))
-        }
-        root.addView(TextView(this).apply {
-            text = "На часы"
-            setTextAppearance(android.R.attr.textAppearanceLarge)
+        textInput = editText("Вставьте или напишите текст")
+        textInput.gravity = Gravity.TOP or Gravity.START
+        textInput.minLines = 6
+        root.addView(textInput, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply {
+            topMargin = dp(12)
         })
-        root.addView(TextView(this).apply {
-            text = "Символов в части  /  пауза между частями (сек)"
-            setPadding(0, dp(12), 0, dp(4))
-        })
-        root.addView(row().apply {
-            addView(numberField(prefs.getString("limit", null) ?: DEFAULT_LIMIT).also { limitInput = it })
-            addView(numberField(prefs.getString("pause", null) ?: DEFAULT_PAUSE).also { pauseInput = it })
-        })
-        textInput = EditText(this).apply {
-            hint = "Вставьте или напишите текст"
-            gravity = Gravity.TOP or Gravity.START
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
-            minLines = 6
-        }
-        root.addView(textInput, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
-        sendButton = button("Отправить на часы")
-        stopButton = button("Стоп")
+
+        sendButton = primaryButton("Отправить на часы")
+        stopButton = secondaryButton("Стоп")
         stopButton.isEnabled = false
-        root.addView(row().apply {
-            addView(sendButton, weighted(1f))
-            addView(stopButton, weighted(1f))
-        })
-        root.addView(button("Тест лимита").also { view ->
-            view.setOnClickListener { textInput.setText(TEST_RULER) }
-        })
-        root.addView(button("Убрать все уведомления с телефона").also { view ->
-            view.setOnClickListener { sender.clearAll(); toast("Убрано") }
-        })
-        serverButton = button("Сервер для ПК: выкл")
-        root.addView(serverButton)
+        val actions = LinearLayout(this)
+        actions.orientation = LinearLayout.HORIZONTAL
+        actions.addView(sendButton, weighted(1f, dp(8)))
+        actions.addView(stopButton, weighted(1f, 0))
+        root.addView(actions, below())
+
+        val rulerButton = secondaryButton("Тест лимита")
+        rulerButton.setOnClickListener { textInput.setText(TEST_RULER) }
+        root.addView(rulerButton, below())
+
+        val clearButton = secondaryButton("Убрать все уведомления с телефона")
+        clearButton.setOnClickListener {
+            sender.clearAll()
+            toast("Убрано")
+        }
+        root.addView(clearButton, below())
+
+        serverButton = secondaryButton("Сервер для ПК: выкл")
+        root.addView(serverButton, below())
         serverView = TextView(this)
+        serverView.setTextColor(getColor(R.color.text_secondary))
         root.addView(serverView)
-        statusView = TextView(this).apply { setPadding(0, dp(12), 0, 0) }
-        root.addView(statusView)
+
+        statusView = TextView(this)
+        statusView.setTextColor(getColor(R.color.text_secondary))
+        root.addView(statusView, below())
+
+        val versionView = TextView(this)
+        versionView.text = "Сборка ${BuildConfig.VERSION_CODE}"
+        versionView.setTextColor(getColor(R.color.text_secondary))
+        updateButton = secondaryButton("Проверить обновления")
+        val footer = LinearLayout(this)
+        footer.orientation = LinearLayout.HORIZONTAL
+        footer.gravity = Gravity.CENTER_VERTICAL
+        footer.addView(versionView, weighted(1f, dp(8)))
+        footer.addView(updateButton)
+        root.addView(footer, below())
+
         setContentView(root)
 
         sendButton.setOnClickListener { sendFromDraft() }
         stopButton.setOnClickListener { stopSending() }
         serverButton.setOnClickListener { toggleServer() }
+        updateButton.setOnClickListener { onUpdateClicked() }
     }
+
+    private fun titleRow(): View {
+        val icon = ImageView(this)
+        icon.setImageResource(R.mipmap.ic_launcher)
+        icon.layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginEnd = dp(12) }
+
+        val title = TextView(this)
+        title.text = "На часы"
+        title.setTextAppearance(android.R.attr.textAppearanceLarge)
+        title.typeface = Typeface.DEFAULT_BOLD
+
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.gravity = Gravity.CENTER_VERTICAL
+        row.addView(icon)
+        row.addView(title)
+        return row
+    }
+
+    private fun settingsCard(): View {
+        val caption = TextView(this)
+        caption.text = "Символов в части  /  пауза между частями (сек)"
+        caption.setTextColor(getColor(R.color.text_secondary))
+        caption.textSize = 13f
+
+        limitInput = numberField(prefs.getString("limit", null) ?: DEFAULT_LIMIT)
+        pauseInput = numberField(prefs.getString("pause", null) ?: DEFAULT_PAUSE)
+        val fields = LinearLayout(this)
+        fields.orientation = LinearLayout.HORIZONTAL
+        fields.addView(limitInput, weighted(1f, dp(8)))
+        fields.addView(pauseInput, weighted(1f, 0))
+
+        val card = LinearLayout(this)
+        card.orientation = LinearLayout.VERTICAL
+        card.setBackgroundResource(R.drawable.bg_card)
+        card.setPadding(dp(14), dp(14), dp(14), dp(14))
+        card.addView(caption)
+        card.addView(fields, below(dp(8)))
+        return card
+    }
+
+    private fun editText(hintText: String): EditText {
+        val field = EditText(this)
+        field.hint = hintText
+        field.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        field.setBackgroundResource(R.drawable.bg_field)
+        field.setTextColor(getColor(R.color.text_primary))
+        field.setHintTextColor(getColor(R.color.text_secondary))
+        return field
+    }
+
+    private fun numberField(value: String): EditText {
+        val field = editText("")
+        field.inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+        field.setText(value)
+        return field
+    }
+
+    private fun primaryButton(label: String): Button {
+        val button = baseButton(label)
+        button.setBackgroundResource(R.drawable.bg_button_primary)
+        button.backgroundTintList = null
+        button.setTextColor(getColor(android.R.color.white))
+        return button
+    }
+
+    private fun secondaryButton(label: String): Button {
+        val button = baseButton(label)
+        button.setBackgroundResource(R.drawable.bg_button_secondary)
+        button.backgroundTintList = null
+        button.setTextColor(getColor(R.color.text_primary))
+        return button
+    }
+
+    private fun baseButton(label: String): Button {
+        val button = Button(this)
+        button.text = label
+        button.isAllCaps = false
+        button.textSize = 16f
+        button.minHeight = dp(48)
+        button.minimumHeight = dp(48)
+        button.setPadding(dp(14), 0, dp(14), 0)
+        button.stateListAnimator = null
+        return button
+    }
+
+    private fun weighted(width: Float, endMargin: Int): LinearLayout.LayoutParams =
+        LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, width)
+            .apply { marginEnd = endMargin }
+
+    private fun below(topMargin: Int = dp(12)): LinearLayout.LayoutParams =
+        LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+            .apply { this.topMargin = topMargin }
 
     private fun handleShare(intent: Intent) {
         val shared = intent.getStringExtra(Intent.EXTRA_TEXT)
@@ -218,6 +324,56 @@ class MainActivity : Activity() {
         serverView.text = "На компьютере (та же сеть Wi-Fi) открой в браузере: http://${localIps()}:$port"
     }
 
+    private fun checkForUpdate(silent: Boolean) {
+        updateButton.isEnabled = false
+        if (!silent) statusView.text = "Проверяю обновления…"
+        updater.latest { release ->
+            updateButton.isEnabled = true
+            if (release == null) {
+                if (!silent) statusView.text = "Не удалось проверить обновления"
+                return@latest
+            }
+            if (release.number <= BuildConfig.VERSION_CODE) {
+                if (!silent) statusView.text = "У вас последняя сборка (${BuildConfig.VERSION_CODE})"
+                return@latest
+            }
+            newRelease = release
+            updateButton.text = "Скачать сборку ${release.number}"
+            statusView.text = "Доступна новая сборка ${release.number}"
+        }
+    }
+
+    private fun onUpdateClicked() {
+        val release = newRelease ?: return checkForUpdate(silent = false)
+        val ready = downloadedApk
+        if (ready != null && ready.exists()) {
+            installUpdate(ready)
+            return
+        }
+        updateButton.isEnabled = false
+        statusView.text = "Скачиваю сборку ${release.number}…"
+        updater.download(release) done@ { file ->
+            updateButton.isEnabled = true
+            if (file == null) {
+                statusView.text = "Не удалось скачать сборку"
+                return@done
+            }
+            downloadedApk = file
+            updateButton.text = "Установить сборку ${release.number}"
+            statusView.text = "Скачано. Устанавливаю…"
+            installUpdate(file)
+        }
+    }
+
+    private fun installUpdate(file: File) {
+        if (!updater.canInstall()) {
+            toast("Разрешите установку из неизвестных источников, затем нажмите кнопку ещё раз")
+            updater.openInstallPermission()
+            return
+        }
+        updater.install(file)
+    }
+
     private fun localIps(): String =
         runCatching {
             NetworkInterface.getNetworkInterfaces().asSequence()
@@ -230,8 +386,6 @@ class MainActivity : Activity() {
     private fun EditText.number(fallback: Float): Float = text.toString().trim().toFloatOrNull() ?: fallback
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
-
-    private fun button(label: String): Button = Button(this).apply { text = label }
 
     private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
 

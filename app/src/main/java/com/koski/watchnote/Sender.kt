@@ -28,7 +28,7 @@ class Sender(private val context: Context) {
             .setContentTitle(title)
             .setContentText(text)
             .setStyle(Notification.BigTextStyle().bigText(text))
-            .setSmallIcon(android.R.drawable.ic_dialog_email)
+            .setSmallIcon(R.drawable.ic_stat_watch)
             .setCategory(Notification.CATEGORY_MESSAGE)
             .setAutoCancel(true)
             .build()

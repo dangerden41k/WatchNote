@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- straps -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:strokeColor="#1C1F26"
+        android:strokeWidth="3"
+        android:strokeLineJoin="round"
+        android:pathData="M42,20 L66,20 A4,4 0 0 1 70,24 L70,38 L38,38 L38,24 A4,4 0 0 1 42,20 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:strokeColor="#1C1F26"
+        android:strokeWidth="3"
+        android:strokeLineJoin="round"
+        android:pathData="M38,70 L70,70 L70,84 A4,4 0 0 1 66,88 L42,88 A4,4 0 0 1 38,84 Z" />
+    <!-- watch body -->
+    <path
+        android:fillColor="#1C1F26"
+        android:pathData="M36,34 L72,34 A8,8 0 0 1 80,42 L80,66 A8,8 0 0 1 72,74 L36,74 A8,8 0 0 1 28,66 L28,42 A8,8 0 0 1 36,34 Z" />
+    <!-- screen -->
+    <path
+        android:fillColor="#FF6900"
+        android:pathData="M36,40 L72,40 L72,68 L36,68 Z" />
+    <!-- message lines -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M40,45 L60,45 L60,49 L40,49 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M40,53 L68,53 L68,57 L40,57 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M40,61 L54,61 L54,65 L40,65 Z" />
+</vector>

@@ -22,19 +22,33 @@ jobs:
         with:
           gradle-version: "8.9"
 
-      - name: Build
-        run: gradle assembleDebug --no-daemon
-
-      - name: Publish APK to Releases
-        run: |
-          cp app/build/outputs/apk/debug/app-debug.apk WatchNote.apk
-          gh release create "build-${{ github.run_number }}" WatchNote.apk \
-            --title "WatchNote build ${{ github.run_number }}" \
-            --notes "Android APK. Установить на телефон, разрешить уведомления, добавить приложение «На часы» в Mi Fitness → Уведомления."
+      # One signing key for every build, kept in its own pre-release, so the app can update in place.
+      - name: Restore signing key
+        id: ks
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/ks"
+          if ! gh release download keystore -p keystore.b64 -D "$RUNNER_TEMP/ks"; then
+            keytool -genkeypair -keystore "$RUNNER_TEMP/ks/ks.jks" -alias watchnote \
+              -keyalg RSA -keysize 2048 -validity 10950 \
+              -storepass watchnote-store-pass -keypass watchnote-store-pass -dname "CN=WatchNote"
+            base64 -w0 "$RUNNER_TEMP/ks/ks.jks" > "$RUNNER_TEMP/ks/keystore.b64"
+            gh release create keystore "$RUNNER_TEMP/ks/keystore.b64" \
+              --prerelease --title "Signing key" --notes "Auto-generated signing key. Do not delete."
+          fi
+          echo "b64=$(cat "$RUNNER_TEMP/ks/keystore.b64")" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: WatchNote-apk
-          path: app/build/outputs/apk/debug/*.apk
+      - name: Build
+        env:
+          KS_B64: ${{ steps.ks.outputs.b64 }}
+        run: gradle assembleRelease -PbuildNumber=${{ github.run_number }} --no-daemon
+
+      - name: Publish APK to Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk WatchNote.apk
+          gh release create "build-${{ github.run_number }}" WatchNote.apk --latest \
+            --title "WatchNote build ${{ github.run_number }}" \
+            --notes "Android APK. Установить на телефон, разрешить уведомления, добавить приложение «На часы» в Mi Fitness → Уведомления."
