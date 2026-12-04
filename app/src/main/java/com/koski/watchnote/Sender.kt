@@ -34,7 +34,8 @@ class Sender(private val context: Context) {
     }
 
     fun clearAll() {
-        manager.activeNotifications().forEach { manager.cancel(it.id) }
+        val notifications = manager.activeNotifications()
+        for (notification in notifications) manager.cancel(notification.id)
     }
 
     companion object {

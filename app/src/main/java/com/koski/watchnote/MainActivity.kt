@@ -106,7 +106,8 @@ class MainActivity : Activity() {
         }
         root.addView(textInput, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         sendButton = button("Отправить на часы")
-        stopButton = button("Стоп").also { isEnabled = false }
+        stopButton = button("Стоп")
+        stopButton.isEnabled = false
         root.addView(row().apply {
             addView(sendButton, weighted(1f))
             addView(stopButton, weighted(1f))
