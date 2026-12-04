@@ -167,7 +167,7 @@ class MainActivity : Activity() {
 
     private fun settingsCard(): View {
         val caption = TextView(this)
-        caption.text = "Символов в части (максимум 180)  /  пауза между частями (сек)"
+        caption.text = "Символов в части (часы показывают до 180)  /  пауза между частями (сек)"
         caption.setTextColor(getColor(R.color.text_secondary))
         caption.textSize = 13f
 
@@ -331,10 +331,10 @@ class MainActivity : Activity() {
         return true
     }
 
-    /** The watch cuts a notification at 180 characters, so a part is never allowed above that; the field is corrected to what is really used. */
+    /** The value is used as typed: by the user's ruler test the watch itself cuts a notification at 180 characters, so that is where the real limit lies. */
     private fun partLimit(): Int {
         val asked = limitInput.number(DEFAULT_LIMIT.toFloat()).toInt()
-        val limit = asked.coerceIn(8, WATCH_LIMIT)
+        val limit = asked.coerceIn(8, MAX_PART)
         if (limit != asked) limitInput.setText(limit.toString())
         return limit
     }
@@ -462,7 +462,8 @@ class MainActivity : Activity() {
     private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
 
     private companion object {
-        const val WATCH_LIMIT = 180
+        /** Kept only so a mistyped number cannot produce a notification Android would refuse to show. */
+        const val MAX_PART = 5000
         const val DEFAULT_LIMIT = "175"
         const val DEFAULT_PAUSE = "2"
         const val DEFAULT_PAGE = "9"
