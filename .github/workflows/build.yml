@@ -19,11 +19,6 @@ jobs:
         with:
           gradle-version: "8.9"
 
-      - name: Install SDK pieces
-        run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "platforms;android-34" "build-tools;34.0.0"
-
       - name: Build
         run: gradle assembleDebug --no-daemon
 
