@@ -1,3 +1,6 @@
+import java.io.File
+import java.util.Base64
+
 plugins {
     id("com.android.application")
     kotlin("android")
@@ -34,7 +37,7 @@ android {
     signingConfigs {
         if (ksB64 != null) {
             create("shared") {
-                val keyFile = java.io.File.createTempFile("watchnote", ".jks")
+                val keyFile = File.createTempFile("watchnote", ".jks")
                 keyFile.writeBytes(Base64.getDecoder().decode(ksB64))
                 storeFile = keyFile
                 storePassword = "watchnote-store-pass"
