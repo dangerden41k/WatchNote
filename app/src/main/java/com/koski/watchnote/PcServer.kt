@@ -96,7 +96,7 @@ class PcServer(private val onText: (String) -> Unit) {
             "Content-Length: ${bytes.size}\r\n" +
             "Connection: close\r\n" +
             "\r\n"
-        output.write(head.toByteArray(Charsets.ISO_8859-1))
+        output.write(head.toByteArray(Charsets.ISO_8859_1))
         output.write(bytes)
         output.flush()
     }
