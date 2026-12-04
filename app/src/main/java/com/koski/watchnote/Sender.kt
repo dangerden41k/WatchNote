@@ -11,6 +11,8 @@ class Sender(private val context: Context) {
     private val manager: NotificationManager
         get() = context.getSystemService(NotificationManager::class.java)
 
+    private val postedIds = mutableListOf<Int>()
+
     fun ensureChannel() {
         if (manager.getNotificationChannel(CHANNEL_ID) == null) {
             manager.createNotificationChannel(
@@ -31,11 +33,12 @@ class Sender(private val context: Context) {
             .setAutoCancel(true)
             .build()
         manager.notify(id, notification)
+        postedIds.add(id)
     }
 
     fun clearAll() {
-        val notifications = manager.activeNotifications()
-        for (notification in notifications) manager.cancel(notification.id)
+        for (id in postedIds) manager.cancel(id)
+        postedIds.clear()
     }
 
     companion object {
