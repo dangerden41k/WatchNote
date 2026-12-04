@@ -34,13 +34,20 @@ class MainActivity : Activity() {
     private lateinit var textInput: EditText
     private lateinit var limitInput: EditText
     private lateinit var pauseInput: EditText
+    private lateinit var pageSizeInput: EditText
     private lateinit var statusView: TextView
     private lateinit var sendButton: Button
     private lateinit var stopButton: Button
+    private lateinit var nextButton: Button
     private lateinit var updateButton: Button
 
+    private class Part(val title: String, val text: String)
+
     private val scope = MainScope()
-    private val pending = ArrayDeque<String>()
+    private val outbox = ArrayDeque<Part>()
+    private var live = 0
+    private var sentTotal = 0
+    private var stopped = false
     private var sendJob: Job? = null
     private var nextNotificationId = 100_000
     private var newRelease: Updater.Release? = null
@@ -128,11 +135,15 @@ class MainActivity : Activity() {
         root.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         root.addView(statusView, below(dp(8)))
         root.addView(actions, below(dp(8)))
+        nextButton = primaryButton("Дальше")
+        nextButton.visibility = View.GONE
+        root.addView(nextButton, below(0))
 
         setContentView(root)
 
         sendButton.setOnClickListener { sendFromDraft() }
         stopButton.setOnClickListener { stopSending() }
+        nextButton.setOnClickListener { sendNextPage() }
         updateButton.setOnClickListener { onUpdateClicked() }
     }
 
@@ -173,6 +184,14 @@ class MainActivity : Activity() {
         card.setPadding(dp(14), dp(14), dp(14), dp(14))
         card.addView(caption)
         card.addView(fields, below(dp(8)))
+
+        val pageCaption = TextView(this)
+        pageCaption.text = "Частей за раз (часы хранят не больше 10 уведомлений)"
+        pageCaption.setTextColor(getColor(R.color.text_secondary))
+        pageCaption.textSize = 13f
+        pageSizeInput = numberField(prefs.getString("pageSize", null) ?: DEFAULT_PAGE)
+        card.addView(pageCaption, below(dp(10)))
+        card.addView(pageSizeInput, LinearLayout.LayoutParams(dp(96), LinearLayout.LayoutParams.WRAP_CONTENT))
         return card
     }
 
@@ -191,8 +210,11 @@ class MainActivity : Activity() {
     private fun clearNotificationsButton(): View {
         val button = secondaryButton("Убрать уведомления с телефона")
         button.setOnClickListener {
+            if (sendJob?.isActive == true) return@setOnClickListener
             sender.clearAll()
+            live = 0
             toast("Убрано")
+            refill()
         }
         return button
     }
@@ -280,6 +302,7 @@ class MainActivity : Activity() {
             prefs.edit()
                 .putString("limit", limitInput.text.toString())
                 .putString("pause", pauseInput.text.toString())
+                .putString("pageSize", pageSizeInput.text.toString())
                 .apply()
         }
     }
@@ -298,47 +321,86 @@ class MainActivity : Activity() {
             toast("Уведомления запрещены — разрешите их для приложения")
             return false
         }
-        pending.addLast(text)
-        statusView.text = "В очереди: ${pending.size}"
-        pump()
+        if (outbox.isEmpty()) sentTotal = 0
+        val parts = Chunker.split(text, partLimit())
+        parts.forEachIndexed { index, chunk ->
+            outbox.addLast(Part(if (parts.size == 1) "На часы" else "[${index + 1}/${parts.size}]", chunk))
+        }
+        stopped = false
+        refill()
         return true
     }
 
-    private fun pump() {
+    /** The watch cuts a notification at 180 characters, so a part is never allowed above that; the field is corrected to what is really used. */
+    private fun partLimit(): Int {
+        val asked = limitInput.number(DEFAULT_LIMIT.toFloat()).toInt()
+        val limit = asked.coerceIn(8, WATCH_LIMIT)
+        if (limit != asked) limitInput.setText(limit.toString())
+        return limit
+    }
+
+    private fun pauseMs(): Long =
+        (pauseInput.number(DEFAULT_PAUSE.toFloat()).coerceIn(0f, 120f) * 1000).toLong()
+
+    /** The watch keeps only ten notifications, so a few more than that would push out the first parts. */
+    private fun pageSize(): Int = pageSizeInput.number(DEFAULT_PAGE.toFloat()).toInt().coerceIn(1, 10)
+
+    /** Posts parts until the watch's notification list is full or nothing is left; the rest waits for «Дальше». */
+    private fun refill() {
         if (sendJob?.isActive == true) return
         sendJob = scope.launch {
-            while (true) {
-                val text = pending.removeFirstOrNull() ?: break
-                sendText(text)
+            try {
+                while (live < pageSize() && outbox.isNotEmpty()) {
+                    if (live > 0) delay(pauseMs())
+                    val part = outbox.removeFirstOrNull() ?: break
+                    sender.post(nextNotificationId++, part.title, part.text)
+                    live++
+                    sentTotal++
+                    showProgress()
+                }
+            } finally {
+                sendJob = null
+                refreshControls()
             }
+        }
+        refreshControls()
+    }
+
+    private fun showProgress() {
+        if (stopped) return
+        val left = outbox.size
+        statusView.text = when {
+            left > 0 && live >= pageSize() ->
+                "Часы заполнены: $live частей. Прочитали — нажмите «Дальше» (осталось $left)"
+            left > 0 -> "Отправлено $live, осталось $left"
+            sentTotal == 0 -> ""
+            else -> "Готово: частей — $sentTotal"
         }
     }
 
-    private suspend fun sendText(text: String) {
-        // The watch cuts a notification at 180 characters, so a part is never allowed above that.
-        val limit = limitInput.number(DEFAULT_LIMIT.toFloat()).toInt().coerceIn(8, WATCH_LIMIT)
-        val pauseMs = (pauseInput.number(DEFAULT_PAUSE.toFloat()).coerceIn(0f, 120f) * 1000).toLong()
-        val chunks = Chunker.split(text, limit)
-        sendButton.isEnabled = false
-        stopButton.isEnabled = true
-        try {
-            for ((index, chunk) in chunks.withIndex()) {
-                if (index > 0) delay(pauseMs)
-                val title = if (chunks.size == 1) "На часы" else "[${index + 1}/${chunks.size}]"
-                sender.post(nextNotificationId++, title, chunk)
-                statusView.text = "Отправлено ${index + 1} из ${chunks.size}"
-            }
-            statusView.text = "Готово: частей — ${chunks.size}"
-        } finally {
-            sendButton.isEnabled = true
-            stopButton.isEnabled = false
-        }
+    private fun refreshControls() {
+        val busy = sendJob?.isActive == true
+        sendButton.isEnabled = !busy
+        stopButton.isEnabled = busy
+        nextButton.visibility = if (!busy && outbox.isNotEmpty()) View.VISIBLE else View.GONE
+        showProgress()
+    }
+
+    /** Mi Fitness drops a notification from the watch once it is gone from the phone, which frees the slots for the next parts. */
+    private fun sendNextPage() {
+        sender.clearAll()
+        live = 0
+        refill()
     }
 
     private fun stopSending() {
+        stopped = true
+        outbox.clear()
         sendJob?.cancel()
-        pending.clear()
-        statusView.text = "Остановлено"
+        statusView.text = "Остановлено: неотправленные части сброшены"
+        nextButton.visibility = View.GONE
+        sendButton.isEnabled = true
+        stopButton.isEnabled = false
     }
 
     private fun checkForUpdate(silent: Boolean) {
@@ -403,6 +465,7 @@ class MainActivity : Activity() {
         const val WATCH_LIMIT = 180
         const val DEFAULT_LIMIT = "175"
         const val DEFAULT_PAUSE = "2"
+        const val DEFAULT_PAGE = "9"
 
         /** Nine blocks of twenty characters: a marker every twenty, so the last visible marker is the watch's limit. */
         val TEST_RULER: String = (1..9).joinToString("") { block ->
