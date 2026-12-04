@@ -24,7 +24,7 @@ class Updater(private val context: Context) {
     /** Calls onResult on the main thread with the latest release, or null if it cannot be fetched. */
     fun latest(onResult: (Release?) -> Unit) {
         thread {
-            val release = runCatching { fetchLatest() }.getOrNull()
+            val release = runCatching { fromApi() ?: fromReleasePage() }.getOrNull()
             mainHandler.post { onResult(release) }
         }
     }
@@ -52,8 +52,8 @@ class Updater(private val context: Context) {
         context.startActivity(intent)
     }
 
-    private fun fetchLatest(): Release? {
-        val connection = URL(RELEASES_URL).openConnection() as HttpURLConnection
+    private fun fromApi(): Release? {
+        val connection = URL(API_URL).openConnection() as HttpURLConnection
         connection.connectTimeout = TIMEOUT_MS
         connection.readTimeout = TIMEOUT_MS
         connection.setRequestProperty("Accept", "application/vnd.github+json")
@@ -65,6 +65,24 @@ class Updater(private val context: Context) {
             val url = assets.optJSONObject(0)?.optString("browser_download_url") ?: return null
             if (url.isBlank()) return null
             return Release(number, url)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    /**
+     * GitHub allows an anonymous address only sixty API requests per hour, which a shared VPN exhausts.
+     * The public release page has no such limit and redirects to the newest release.
+     */
+    private fun fromReleasePage(): Release? {
+        val connection = URL(RELEASES_URL).openConnection() as HttpURLConnection
+        connection.connectTimeout = TIMEOUT_MS
+        connection.readTimeout = TIMEOUT_MS
+        try {
+            if (connection.responseCode != 200) return null
+            val number = Regex("""/releases/tag/build-(\d+)""")
+                .find(connection.url.toString())?.groupValues?.get(1)?.toIntOrNull() ?: return null
+            return Release(number, "$DOWNLOAD_BASE/build-$number/$APK_ASSET")
         } finally {
             connection.disconnect()
         }
@@ -85,8 +103,10 @@ class Updater(private val context: Context) {
     }
 
     private companion object {
-        const val RELEASES_URL =
-            "https://api.github.com/repos/dangerden41k/WatchNote/releases/latest"
+        const val API_URL = "https://api.github.com/repos/dangerden41k/WatchNote/releases/latest"
+        const val RELEASES_URL = "https://github.com/dangerden41k/WatchNote/releases/latest"
+        const val DOWNLOAD_BASE = "https://github.com/dangerden41k/WatchNote/releases/download"
+        const val APK_ASSET = "WatchNote.apk"
         const val APK_NAME = "update.apk"
         const val TIMEOUT_MS = 15_000
     }
