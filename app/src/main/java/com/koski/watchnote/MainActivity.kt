@@ -395,7 +395,11 @@ class MainActivity : Activity() {
         const val DEFAULT_LIMIT = "175"
         const val DEFAULT_PAUSE = "2"
 
-        /** Nine dots and a marker per ten characters: the last visible marker tells the real limit. */
-        val TEST_RULER: String = (1..150).joinToString("") { if (it % 10 == 0) "[${it / 10}]" else "." }
+        /** Nine blocks of twenty characters: a marker every twenty, so the last visible marker is the watch's limit. */
+        val TEST_RULER: String = (1..9).joinToString("") { block ->
+            val end = block * 20
+            val marker = "[$end]"
+            marker + ".".repeat(20 - marker.length)
+        }
     }
 }
