@@ -8,23 +8,26 @@ import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
 import android.text.InputType
+import android.text.TextUtils
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.core.widget.TextViewCompat
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
-import java.net.Inet4Address
-import java.net.NetworkInterface
 
 class MainActivity : Activity() {
 
@@ -34,14 +37,11 @@ class MainActivity : Activity() {
     private lateinit var statusView: TextView
     private lateinit var sendButton: Button
     private lateinit var stopButton: Button
-    private lateinit var serverButton: Button
-    private lateinit var serverView: TextView
     private lateinit var updateButton: Button
 
     private val scope = MainScope()
     private val pending = ArrayDeque<String>()
     private var sendJob: Job? = null
-    private var server: PcServer? = null
     private var nextNotificationId = 100_000
     private var newRelease: Updater.Release? = null
     private var downloadedApk: File? = null
@@ -66,7 +66,6 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
-        server?.stop()
         scope.cancel()
         super.onDestroy()
     }
@@ -81,19 +80,27 @@ class MainActivity : Activity() {
     }
 
     private fun buildUi() {
-        val root = LinearLayout(this)
-        root.orientation = LinearLayout.VERTICAL
-        root.setPadding(dp(16), dp(16), dp(16), dp(16))
-
-        root.addView(titleRow())
-        root.addView(settingsCard(), below())
-
+        // Everything but the action bar scrolls, so the keyboard can never squeeze the text field away.
+        val content = LinearLayout(this)
+        content.orientation = LinearLayout.VERTICAL
+        content.addView(titleRow())
         textInput = editText("Вставьте или напишите текст")
         textInput.gravity = Gravity.TOP or Gravity.START
-        textInput.minLines = 6
-        root.addView(textInput, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply {
+        content.addView(textInput, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(200)).apply {
             topMargin = dp(12)
         })
+        content.addView(settingsCard(), below())
+        content.addView(toolRow(), below())
+        content.addView(clearNotificationsButton(), below())
+        content.addView(footer(), below())
+
+        val scroll = ScrollView(this)
+        scroll.setFillViewport(true)
+        scroll.addView(content)
+
+        statusView = TextView(this)
+        statusView.setTextColor(getColor(R.color.text_secondary))
+        statusView.maxLines = 2
 
         sendButton = primaryButton("Отправить на часы")
         stopButton = secondaryButton("Стоп")
@@ -101,46 +108,20 @@ class MainActivity : Activity() {
         val actions = LinearLayout(this)
         actions.orientation = LinearLayout.HORIZONTAL
         actions.addView(sendButton, weighted(1f, dp(8)))
-        actions.addView(stopButton, weighted(1f, 0))
-        root.addView(actions, below())
+        actions.addView(stopButton, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
 
-        val rulerButton = secondaryButton("Тест лимита")
-        rulerButton.setOnClickListener { textInput.setText(TEST_RULER) }
-        root.addView(rulerButton, below())
-
-        val clearButton = secondaryButton("Убрать все уведомления с телефона")
-        clearButton.setOnClickListener {
-            sender.clearAll()
-            toast("Убрано")
-        }
-        root.addView(clearButton, below())
-
-        serverButton = secondaryButton("Сервер для ПК: выкл")
-        root.addView(serverButton, below())
-        serverView = TextView(this)
-        serverView.setTextColor(getColor(R.color.text_secondary))
-        root.addView(serverView)
-
-        statusView = TextView(this)
-        statusView.setTextColor(getColor(R.color.text_secondary))
-        root.addView(statusView, below())
-
-        val versionView = TextView(this)
-        versionView.text = "Сборка ${BuildConfig.VERSION_CODE}"
-        versionView.setTextColor(getColor(R.color.text_secondary))
-        updateButton = secondaryButton("Проверить обновления")
-        val footer = LinearLayout(this)
-        footer.orientation = LinearLayout.HORIZONTAL
-        footer.gravity = Gravity.CENTER_VERTICAL
-        footer.addView(versionView, weighted(1f, dp(8)))
-        footer.addView(updateButton)
-        root.addView(footer, below())
+        val root = LinearLayout(this)
+        root.orientation = LinearLayout.VERTICAL
+        root.setPadding(dp(16), dp(16), dp(16), dp(12))
+        root.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        root.addView(statusView, below(dp(8)))
+        root.addView(actions, below(dp(8)))
 
         setContentView(root)
 
         sendButton.setOnClickListener { sendFromDraft() }
         stopButton.setOnClickListener { stopSending() }
-        serverButton.setOnClickListener { toggleServer() }
         updateButton.setOnClickListener { onUpdateClicked() }
     }
 
@@ -184,6 +165,40 @@ class MainActivity : Activity() {
         return card
     }
 
+    private fun toolRow(): View {
+        val rulerButton = secondaryButton("Тест лимита")
+        rulerButton.setOnClickListener { textInput.setText(TEST_RULER) }
+        val clearButton = secondaryButton("Очистить текст")
+        clearButton.setOnClickListener { textInput.text.clear() }
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.addView(rulerButton, weighted(0.85f, dp(8)))
+        row.addView(clearButton, weighted(1f, 0))
+        return row
+    }
+
+    private fun clearNotificationsButton(): View {
+        val button = secondaryButton("Убрать уведомления с телефона")
+        button.setOnClickListener {
+            sender.clearAll()
+            toast("Убрано")
+        }
+        return button
+    }
+
+    private fun footer(): View {
+        val versionView = TextView(this)
+        versionView.text = "Сборка ${BuildConfig.VERSION_CODE}"
+        versionView.setTextColor(getColor(R.color.text_secondary))
+        updateButton = secondaryButton("Проверить обновления")
+        val footer = LinearLayout(this)
+        footer.orientation = LinearLayout.HORIZONTAL
+        footer.gravity = Gravity.CENTER_VERTICAL
+        footer.addView(versionView, weighted(1f, dp(8)))
+        footer.addView(updateButton, weighted(1.3f, 0))
+        return footer
+    }
+
     private fun editText(hintText: String): EditText {
         val field = EditText(this)
         field.hint = hintText
@@ -221,11 +236,15 @@ class MainActivity : Activity() {
         val button = Button(this)
         button.text = label
         button.isAllCaps = false
-        button.textSize = 16f
+        button.maxLines = 1
+        button.ellipsize = TextUtils.TruncateAt.END
         button.minHeight = dp(48)
         button.minimumHeight = dp(48)
-        button.setPadding(dp(14), 0, dp(14), 0)
+        button.setPadding(dp(10), 0, dp(10), 0)
         button.stateListAnimator = null
+        // The label always stays on one line: it shrinks to fit the button instead of being clipped.
+        TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(
+            button, 11, 16, 1, TypedValue.COMPLEX_UNIT_SP)
         return button
     }
 
@@ -246,11 +265,17 @@ class MainActivity : Activity() {
         val text = textInput.text.toString()
         if (enqueue(text)) {
             textInput.text.clear()
+            hideKeyboard()
             prefs.edit()
                 .putString("limit", limitInput.text.toString())
                 .putString("pause", pauseInput.text.toString())
                 .apply()
         }
+    }
+
+    private fun hideKeyboard() {
+        val input = getSystemService(InputMethodManager::class.java)
+        input.hideSoftInputFromWindow(textInput.windowToken, 0)
     }
 
     private fun enqueue(text: String): Boolean {
@@ -305,26 +330,6 @@ class MainActivity : Activity() {
         statusView.text = "Остановлено"
     }
 
-    private fun toggleServer() {
-        val running = server
-        if (running != null) {
-            running.stop()
-            server = null
-            serverButton.text = "Сервер для ПК: выкл"
-            serverView.text = ""
-            return
-        }
-        val created = PcServer { text -> runOnUiThread { enqueue(text) } }
-        val port = runCatching { created.start(scope) }.getOrNull()
-        if (port == null) {
-            toast("Не удалось запустить сервер")
-            return
-        }
-        server = created
-        serverButton.text = "Сервер для ПК: вкл"
-        serverView.text = "На компьютере (та же сеть Wi-Fi) открой в браузере: http://${localIps()}:$port"
-    }
-
     private fun checkForUpdate(silent: Boolean) {
         updateButton.isEnabled = false
         if (!silent) statusView.text = "Проверяю обновления…"
@@ -374,15 +379,6 @@ class MainActivity : Activity() {
         }
         updater.install(file)
     }
-
-    private fun localIps(): String =
-        runCatching {
-            NetworkInterface.getNetworkInterfaces().asSequence()
-                .flatMap { it.inetAddresses.asSequence() }
-                .filterIsInstance<Inet4Address>()
-                .filter { !it.isLoopbackAddress }
-                .joinToString("  или  ") { it.hostAddress ?: "" }
-        }.getOrDefault("").ifEmpty { "<IP телефона>" }
 
     private fun EditText.number(fallback: Float): Float = text.toString().trim().toFloatOrNull() ?: fallback
 
